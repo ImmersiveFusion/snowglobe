@@ -174,6 +174,20 @@ func createOrderFlow(ctx context.Context) {
 	sleep(80, 300)
 	stripe.End()
 	emitLog(ctx3, "payment-service", logapi.SeverityInfo, "Payment processed successfully")
+
+	// Hand off to inventory. Every queue a consumer reads has a producer, so
+	// messages sent and consumed balance per destination unless one is lost.
+	_, reserve := tracer("payment-service").Start(ctx3, "publish inventory.reserve",
+		trace.WithSpanKind(trace.SpanKindProducer),
+		trace.WithAttributes(
+			attribute.String("messaging.system", "rabbitmq"),
+			attribute.String("messaging.operation.name", "publish"),
+			attribute.String("messaging.operation.type", "send"),
+			attribute.String("messaging.destination.name", "inventory.reserve"),
+		),
+	)
+	sleep(2, 8)
+	reserve.End()
 	payment.End()
 
 	// Queue delivery delay
@@ -206,6 +220,19 @@ func createOrderFlow(ctx context.Context) {
 	)
 	sleep(10, 40)
 	dbUpdate.End()
+
+	// Hand off to notifications, on the Kafka topic the notifier reads.
+	_, confirm := tracer("inventory-service").Start(ctx4, "send notifications.email",
+		trace.WithSpanKind(trace.SpanKindProducer),
+		trace.WithAttributes(
+			attribute.String("messaging.system", "kafka"),
+			attribute.String("messaging.operation.name", "send"),
+			attribute.String("messaging.operation.type", "send"),
+			attribute.String("messaging.destination.name", "notifications.email"),
+		),
+	)
+	sleep(2, 8)
+	confirm.End()
 	inventory.End()
 
 	// Queue delivery delay
@@ -545,6 +572,10 @@ func bulkNotificationFlow(ctx context.Context) {
 	sleep(15, 50)
 	dbRead.End()
 
+	// One batch, drawn once: the publish declares it and the consumers fan it
+	// out, so messages sent and consumed agree when nothing is lost.
+	count := 3 + rand.Intn(3)
+
 	// Publish to notification queue
 	_, publish := tracer("order-service").Start(ctx, "publish notifications.digest",
 		trace.WithSpanKind(trace.SpanKindProducer),
@@ -553,7 +584,7 @@ func bulkNotificationFlow(ctx context.Context) {
 			attribute.String("messaging.operation.name", "publish"),
 			attribute.String("messaging.operation.type", "send"),
 			attribute.String("messaging.destination.name", "notifications.digest"),
-			attribute.Int("messaging.batch.message_count", 3+rand.Intn(3)),
+			attribute.Int("messaging.batch.message_count", count),
 		),
 	)
 	sleep(2, 8)
@@ -566,8 +597,7 @@ func bulkNotificationFlow(ctx context.Context) {
 	// Queue delivery delay
 	sleep(30, 100)
 
-	// Fan out 3-5 notifications
-	count := 3 + rand.Intn(3)
+	// Fan out the batch, one notification per message
 	for i := 0; i < count; i++ {
 		_, notify := tracer("notification-service").Start(ctx, fmt.Sprintf("SendDigestEmail #%d", i+1),
 			trace.WithSpanKind(trace.SpanKindConsumer),
@@ -1734,6 +1764,10 @@ func shippingUpdateFlow(ctx context.Context) {
 	}
 }
 
+// sagaParticipants is how many services compensate a failed saga: one command each,
+// published together, so the publish's message count and the fan-out cannot drift.
+const sagaParticipants = 4
+
 // Saga compensation: payment fails after order+inventory committed, triggering reverse compensations.
 // Forward: web -> gw -> auth -> order -> inventory -> fraud -> payment (3 retries, all fail)
 // Reverse: saga.compensate -> parallel [cancel order, release inventory, void shipping, notify+email]
@@ -1864,6 +1898,9 @@ func sagaCompensationFlow(ctx context.Context) {
 			attribute.String("messaging.operation.name", "publish"),
 			attribute.String("messaging.operation.type", "send"),
 			attribute.String("messaging.destination.name", "saga.compensate"),
+			// One command per compensating participant, published as a batch: the
+			// consumers below each take one.
+			attribute.Int("messaging.batch.message_count", sagaParticipants),
 			attribute.String("saga.reason", "payment_failed"),
 			attribute.String("order.id", orderID),
 		),
@@ -1879,7 +1916,7 @@ func sagaCompensationFlow(ctx context.Context) {
 	}
 
 	// === COMPENSATION FAN-OUT (4 parallel compensating actions) ===
-	compensations := make(chan struct{}, 4)
+	compensations := make(chan struct{}, sagaParticipants)
 
 	// 1. Cancel order
 	go func() {

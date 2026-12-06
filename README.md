@@ -188,10 +188,13 @@ Metrics aggregate in process and flush on an interval, so unlike traces their vo
 | `system.memory.usage` | UpDownCounter | Resident memory, drifting with load. Carries `system.memory.state` |
 | `db.client.connection.count` | UpDownCounter | Pool occupancy split `used`/`idle`, tracking real database spans |
 | `tracegen.messaging.queue.depth` | Gauge | Published minus consumed, per destination |
+| `messaging.client.sent.messages` | Counter | Messages published, per system, operation and destination, with `error.type` on failure. A batch counts each message |
+| `messaging.client.consumed.messages` | Counter | Messages delivered to consumers, same attributes. Every consumer here is push-based, so each process span is one delivery |
+| `messaging.process.duration` | Histogram (s) | Consumer processing time, semconv bucket boundaries |
 | `gen_ai.client.token.usage` | Histogram | Input and output tokens by model, system and operation |
 | `gen_ai.client.operation.duration` | Histogram (s) | LLM call latency |
 
-**The queue depth is the one to watch.** Producer spans increment it and consumer spans decrement it, so running with `-no-consumers` makes the backlog climb without bound while the trace graph still looks busy. That is a story traces alone can only imply.
+**The queue depth is the one to watch.** Producer spans increment it and consumer spans decrement it, so running with `-no-consumers` makes the backlog climb without bound while the trace graph still looks busy. That is a story traces alone can only imply. The semconv messaging counters tell it in a form any OTel-aware dashboard reads: sent keeps rising while consumed stops. In a normal run every queue a consumer reads has a producer and each trace balances per destination, apart from the messages a scenario drops on purpose, so sent minus consumed is a real loss count. Each service flushes on its own schedule, so an instant reading can dip briefly below zero by export skew. Under `-no-consumers` only the first hop of each flow is published, since the later hops are sent by consumers.
 
 **Naming.** Where OpenTelemetry defines a metric, Snowglobe uses its name and conforms to its contract, including seconds as the unit. Everything else lives under a `tracegen.` prefix rather than extending a semconv namespace. That prefix keeps the old name on purpose: a metric name is a wire contract, and renaming it to `snowglobe.` would break every dashboard and alert already keyed on it. Do not sweep it.
 
