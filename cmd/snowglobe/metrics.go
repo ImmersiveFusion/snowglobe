@@ -60,6 +60,12 @@ type serviceMetrics struct {
 	activeRequests  metric.Int64UpDownCounter
 	spansEmitted    metric.Int64Counter
 
+	// Layer 0, messaging: the semconv client metrics, derived from the producer
+	// and consumer spans the scenarios already make.
+	messagesSent     metric.Int64Counter
+	messagesConsumed metric.Int64Counter
+	processDuration  metric.Float64Histogram
+
 	// Layer 2, GenAI.
 	tokenUsage    metric.Int64Histogram
 	genAIDuration metric.Float64Histogram
@@ -213,6 +219,37 @@ func newServiceMetrics(meter metric.Meter) *serviceMetrics {
 	)
 	if err != nil {
 		fatal("failed to create active requests counter", "err", err)
+	}
+
+	// Messaging, from the semantic conventions. Counters count MESSAGES, not
+	// spans: a batch publish of five is five sent messages.
+	sm.messagesSent, err = meter.Int64Counter(
+		"messaging.client.sent.messages",
+		metric.WithUnit("{message}"),
+		metric.WithDescription("Number of messages producer attempted to send to the broker."),
+	)
+	if err != nil {
+		fatal("failed to create messages sent counter", "err", err)
+	}
+
+	sm.messagesConsumed, err = meter.Int64Counter(
+		"messaging.client.consumed.messages",
+		metric.WithUnit("{message}"),
+		metric.WithDescription("Number of messages that were delivered to the application."),
+	)
+	if err != nil {
+		fatal("failed to create messages consumed counter", "err", err)
+	}
+
+	sm.processDuration, err = meter.Float64Histogram(
+		"messaging.process.duration",
+		metric.WithUnit("s"),
+		metric.WithDescription("Duration of processing operation."),
+		metric.WithExplicitBucketBoundaries(
+			0.005, 0.01, 0.025, 0.05, 0.075, 0.1, 0.25, 0.5, 0.75, 1, 2.5, 5, 7.5, 10),
+	)
+	if err != nil {
+		fatal("failed to create messaging process duration histogram", "err", err)
 	}
 
 	if metricsVerify {
@@ -448,20 +485,132 @@ func trackDatabase(sm *serviceMetrics, attrs []attribute.KeyValue) {
 
 // trackMessaging moves queue depth from the messaging spans themselves, which is
 // what makes -no-consumers show up as an unbounded backlog: the publish spans
-// keep arriving and the receive spans stop.
+// keep arriving and the receive spans stop. The same spans drive the semconv
+// messaging metrics, so sent minus consumed climbs under -no-consumers too. Both
+// count messages, so a batch publish of five raises the depth by five.
 func trackMessaging(sm *serviceMetrics, s sdktrace.ReadOnlySpan, attrs []attribute.KeyValue) {
-	dest := attrValue(attrs, "messaging.destination.name")
-	if dest == "" {
-		return
+	role, dest := messagingRole(s.SpanKind(), attrs)
+	switch role {
+	case roleSend:
+		sm.queueFor(dest).Add(messageCount(attrs))
+		recordMessaging(sm, s, attrs, dest, role)
+	case roleProcess:
+		drain(sm.queueFor(dest), messageCount(attrs))
+		recordMessaging(sm, s, attrs, dest, role)
 	}
-	switch {
-	case attrValue(attrs, "messaging.operation.type") == "send", s.SpanKind() == trace.SpanKindProducer:
-		sm.queueFor(dest).Add(1)
-	case attrValue(attrs, "messaging.operation.type") == "process", s.SpanKind() == trace.SpanKindConsumer:
-		if d := sm.queueFor(dest); d.Load() > 0 {
-			d.Add(-1)
+}
+
+// drain takes n messages off a queue's depth, never below zero, atomically: the
+// span processor runs on every scenario goroutine at once.
+func drain(depth *atomic.Int64, n int64) {
+	for {
+		cur := depth.Load()
+		if cur <= 0 {
+			return
+		}
+		if depth.CompareAndSwap(cur, max(cur-n, 0)) {
+			return
 		}
 	}
+}
+
+// messagingRole is whether a span sends or processes messages, and on which
+// destination. A declared messaging.operation.type decides: send or process, and
+// any other declared type (create, receive, settle) is neither. Only a span that
+// declares no type falls back to its kind: Producer sends, Consumer processes. A
+// span with no destination has no role. Consumers here are push-based: each process span is one delivery to the
+// application, which is when semconv counts a consumed message.
+func messagingRole(kind trace.SpanKind, attrs []attribute.KeyValue) (role, dest string) {
+	dest = attrValue(attrs, "messaging.destination.name")
+	if dest == "" {
+		return "", ""
+	}
+	switch opType := attrValue(attrs, "messaging.operation.type"); {
+	case opType == roleSend, opType == "" && kind == trace.SpanKindProducer:
+		return roleSend, dest
+	case opType == roleProcess, opType == "" && kind == trace.SpanKindConsumer:
+		return roleProcess, dest
+	}
+	return "", dest
+}
+
+// The two messaging.operation.type values the derivation acts on.
+const (
+	roleSend    = "send"
+	roleProcess = "process"
+)
+
+// messageCount is how many messages one span moved: messaging.batch.message_count
+// for a batch, else one. The semconv counters count messages, not spans.
+func messageCount(attrs []attribute.KeyValue) int64 {
+	if n := attrInt(attrs, "messaging.batch.message_count"); n > 0 {
+		return int64(n)
+	}
+	return 1
+}
+
+// knownMessagingSystems bounds the messaging.system label to the semconv
+// well-known values; anything else is _OTHER rather than a new series.
+var knownMessagingSystems = map[string]bool{
+	"activemq": true, "aws_sqs": true, "aws.sns": true, "eventgrid": true, "eventhubs": true,
+	"gcp_pubsub": true, "jms": true, "kafka": true, "pulsar": true, "rabbitmq": true,
+	"rocketmq": true, "servicebus": true,
+}
+
+// knownMessagingOperations bounds messaging.operation.name, which semconv leaves
+// to the system: the verbs Snowglobe and common clients use.
+var knownMessagingOperations = map[string]bool{
+	"publish": true, "send": true, "create": true, "receive": true, "process": true,
+	"settle": true, "ack": true, "nack": true,
+}
+
+// recordMessaging emits the semconv messaging client metrics for one producer or
+// consumer span: messaging.client.sent.messages for a send,
+// messaging.client.consumed.messages and messaging.process.duration for a process.
+//
+// The attribute set is the same narrow allowlist discipline as the HTTP metric:
+// messaging.system and messaging.operation.name (both Required), the destination
+// (low cardinality here: every scenario names a fixed queue), and error.type on a
+// failed span. Message ids and payload attributes never reach a metric.
+//
+// A span with no messaging.system is skipped: semconv makes it Required, and a
+// series without it would not join anything downstream. A span with no
+// messaging.operation.name takes its role (send or process), so producers and
+// consumers that name only a destination still land on a real verb; a name that is
+// present but unknown is _OTHER.
+func recordMessaging(sm *serviceMetrics, s sdktrace.ReadOnlySpan, attrs []attribute.KeyValue, dest, role string) {
+	system := attrValue(attrs, "messaging.system")
+	if system == "" {
+		return
+	}
+	if !knownMessagingSystems[system] {
+		system = "_OTHER"
+	}
+	operation := attrValue(attrs, "messaging.operation.name")
+	switch {
+	case operation == "":
+		operation = role
+	case !knownMessagingOperations[operation]:
+		operation = "_OTHER"
+	}
+
+	set := []attribute.KeyValue{
+		attribute.String("messaging.system", system),
+		attribute.String("messaging.operation.name", operation),
+		attribute.String("messaging.destination.name", dest),
+	}
+	if s.Status().Code == codes.Error {
+		set = append(set, semconv.ErrorTypeKey.String("_OTHER"))
+	}
+
+	ctx := context.Background()
+	opt := metric.WithAttributes(set...)
+	if role == roleSend {
+		sm.messagesSent.Add(ctx, messageCount(attrs), opt)
+		return
+	}
+	sm.messagesConsumed.Add(ctx, messageCount(attrs), opt)
+	sm.processDuration.Record(ctx, s.EndTime().Sub(s.StartTime()).Seconds(), opt)
 }
 
 // ─── Layer 2: GenAI ──────────────────────────────────────────────────────────

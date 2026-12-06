@@ -18,7 +18,7 @@ unbounded backlog rather than a simulated one, and it costs less code than a ran
 **GenAI metrics need no scenario changes either.** The AI scenarios already stamp
 `gen_ai.operation.name`, `gen_ai.provider.name`, `gen_ai.request.model` and token counts on their spans, so
 the same span processor derives the metrics. The net result is that all four layers are implemented
-with **zero edits to the ~3,000 lines of scenario code**.
+with **zero edits to the ~3,000 lines of scenario code**. (Messaging later needed a few: see Layer 0.)
 
 One item from the plan was dropped: cache hit ratio. Snowglobe's cache spans do not distinguish a hit
 from a miss, so a counter pair would have been invented rather than derived. It needs a span attribute
@@ -153,12 +153,42 @@ Gated behind `-metrics-verify`, default off. An oracle nobody queries is just ca
 ## Layer 0: RED metrics from spans
 
 A `SpanProcessor.OnEnd` hook derives `http.server.request.duration` and friends from finished spans,
-with **zero changes to the ~3,000 lines of scenario code** and with traces and metrics agreeing by
+with **no changes to the scenario logic** and with traces and metrics agreeing by
 construction: the p99 in the metric is the same span you can click into.
 
 The attribute set must be an explicit allowlist built at the instrument, never a copy of the span's
 attributes. Spans carry `user.id`, `order_id`, and `session_id`. Those are cardinality bombs and must
 never reach a metric.
+
+The same hook derives the semconv messaging client metrics from producer and consumer spans:
+
+| Metric | Instrument | Unit | Attributes |
+|---|---|---|---|
+| `messaging.client.sent.messages` | Counter | `{message}` | `messaging.system`, `messaging.operation.name`, `messaging.destination.name`, `error.type` on failure |
+| `messaging.client.consumed.messages` | Counter | `{message}` | Same |
+| `messaging.process.duration` | Histogram | `s` | Same, with the spec's duration boundaries |
+
+They count messages, not spans: a batch publish adds its `messaging.batch.message_count`, and queue
+depth moves by the same count. A span's role comes from `messaging.operation.type`, else its kind
+(Producer sends, Consumer processes). Every consumer here is push-based, so each process span is one
+delivery to the application: that span counts the consumed message and times the processing.
+
+- A span without `messaging.system` (Required) emits none of them; queue depth still moves.
+- A span without `messaging.operation.name` (Required) takes its role, `send` or `process`. A name that is
+  present but unknown becomes `_OTHER`, and so does an unknown system.
+- `error.type` is `_OTHER` on a failed span, as on the HTTP metric.
+- The destination is safe as a label because every scenario names a fixed queue. Message ids never reach a
+  metric.
+
+Every queue a consumer reads has a producer, and within each trace producers and consumers balance per
+destination apart from the messages a scenario drops on purpose. A test runs every scenario and holds that
+per trace, because a dashboard reading sent minus consumed as lost messages would otherwise sit below zero
+on a healthy grid. Two scenarios gained producer spans for it (the order flow's inventory and
+notification hand-offs), and the saga's compensation publish declares one message per participant.
+
+The meter resource carries the v1.26.0 schema URL the rest of the generator uses, while these three names
+come from the v1.28.0 messaging convention (v1.26 called the producer counter `messaging.publish.messages`).
+Moving the schema URL is a separate change across every signal.
 
 ---
 
@@ -191,6 +221,12 @@ Therefore:
   active series, which turns a cardinality problem into a memory problem.
 - **Measure before shipping.** The estimate above is arithmetic, not an observation. Run it against a
   real endpoint and count.
+
+Messaging adds little. Driving every scenario gives 24 combinations of service, role, system, operation
+and destination. With `error.type` on failures that is at most about 48 counter series, and the consumer
+half of them as `messaging.process.duration` histograms of 14 boundaries. `-metrics-instance-id`
+multiplies that by the pods per service, as for every other metric. This was counted from the scenarios,
+not from a live endpoint.
 
 ---
 
