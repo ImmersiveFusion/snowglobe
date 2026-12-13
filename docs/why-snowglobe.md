@@ -17,15 +17,12 @@ Most trace generators also go quiet over time: the SDKs move and the project sto
 
 ## How it compares
 
-The Snowglobe column comes from its source. The other columns describe those tools as they were assessed when Snowglobe was designed and may have changed since.
+Snowglobe itself: up to 28 services, 24 to 105 simulated pods, 20 scenario flows of which 4 are AI agentic, and a trace rate from about 2 to about 350 traces per second (all from its source; see the [reference](reference.md)). The table below compares capabilities only. The other columns describe those tools as they were assessed when Snowglobe was designed and may have changed since.
 
 | Capability | Snowglobe | OTel telemetrygen | OTel Astronomy Shop | Jaeger HotROD | k6 + xk6-tracing |
 |---|:---:|:---:|:---:|:---:|:---:|
-| Single binary, no other infrastructure | Yes | 1 binary | 15+ containers, ~6 GB | 4 containers | k6 plus an extension |
-| Services | 28 | 1 | ~22 | 4 | User-defined |
-| Simulated pod instances | 24 to 105 | 0 | 1 per service | 0 | 0 |
-| Scenario flows | 20 | 0 | ~10 | 1 | User-defined |
-| AI agentic scenarios | 4 | No | No | No | No |
+| Single binary, no other infrastructure | Yes | Yes | No | No | k6 plus an extension |
+| AI agentic scenarios | Yes | No | No | No | No |
 | OTel GenAI conventions | Yes | No | No | No | No |
 | Agent tool call traces | Yes | No | No | No | No |
 | RAG pipeline traces | Yes | No | No | No | No |
@@ -37,10 +34,9 @@ The Snowglobe column comes from its source. The other columns describe those too
 | Retry storms | Yes | No | No | No | No |
 | Timeout cascade | Yes | No | No | No | No |
 | LLM failure injection | Yes | No | No | No | No |
-| Tunable error rate | 0 to 10 | No | Fixed | No | No |
-| Tunable trace rate | ~2 to ~350 traces/s | Rate flag | Locust | Fixed | k6 virtual users |
-| Headless flows (webhook, cron) | 3 | No | No | No | No |
-| Startup time | Under 1 s | Under 1 s | 3 to 5 min | 30 s | Under 5 s |
+| Tunable error rate | Yes | No | Fixed | No | No |
+| Tunable trace rate | Yes | Yes | Through its load generator | No | Through k6 virtual users |
+| Headless flows (webhook, cron) | Yes | No | No | No | No |
 
 **If you need load, use `telemetrygen`. If you need something that looks like a production incident, use Snowglobe.**
 

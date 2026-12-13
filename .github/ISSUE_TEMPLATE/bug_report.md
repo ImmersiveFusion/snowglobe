@@ -1,6 +1,6 @@
 ---
 name: Bug report
-about: Something in TraceGen isn't working as expected
+about: Something in Snowglobe isn't working as expected
 title: "[bug] "
 labels: bug
 ---
@@ -19,7 +19,7 @@ snowglobe ...
 What you expected, and what actually happened.
 
 **Environment**
-- TraceGen version / tag or digest:
+- Snowglobe version / tag or digest:
 - OS + architecture (e.g. `linux/arm64`):
 - Run mode: binary or container (`immersivefusion/snowglobe`):
 - OTLP backend (Jaeger, Tempo, DeepCube, …):

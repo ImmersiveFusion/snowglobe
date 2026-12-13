@@ -233,7 +233,7 @@ Metrics are derived from the spans the scenarios produce, so metrics and traces 
 | `gen_ai.client.operation.duration` | Histogram (s) | LLM call duration |
 | `tracegen.spans.emitted` | Counter | Only with `-metrics-verify`: every span Snowglobe produced |
 
-Names outside the OpenTelemetry conventions keep the `tracegen.` prefix on purpose: a metric name is a wire contract, and dashboards and alerts are keyed on it. With `-no-consumers`, `tracegen.messaging.queue.depth` climbs without bound and `messaging.client.consumed.messages` stops rising. The full design, including cardinality and temporality, is in [metrics-design.md](metrics-design.md).
+Metric names that OpenTelemetry does not define use the `tracegen.` prefix. With `-no-consumers`, `tracegen.messaging.queue.depth` climbs without bound and `messaging.client.consumed.messages` stops rising. The reasoning behind the naming, cardinality and temporality is in [metrics-design.md](metrics-design.md).
 
 ## Spans
 
