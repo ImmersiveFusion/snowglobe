@@ -30,7 +30,8 @@ first.
 
 `newProvider()` in [`cmd/snowglobe/main.go`](../cmd/snowglobe/main.go) builds a `TracerProvider` and a
 `LoggerProvider` per **pod**, sharing one resource (`service.name`, `service.instance.id`, `host.name`).
-Depending on `-complexity` that is roughly 20 to 59 pods across 10 to 28 services. Scenarios call
+Depending on `-complexity` that is 24 to 105 pods across 10 to 28 services (replica counts are randomized
+at each start outside `light`). Scenarios call
 `tracer(svc).Start(...)` directly, at around 200 call sites.
 
 Both signals export per event: traces via `WithSyncer` (a simple span processor), logs via
@@ -92,21 +93,21 @@ surface and some translate them, and that is the backend's job, not the producer
 ## Layer 1: infrastructure metrics
 
 The genuinely new signal, and the reason to build this at all. These describe state that spans
-structurally cannot carry, sampled by a per-pod background goroutine rather than derived from scenario
-execution.
+structurally cannot carry. The plan was a per-pod background sampler; as built, they are observable
+instruments driven by span activity (see "What changed between design and implementation" above).
 
 | Metric | Instrument | Unit | Notes |
 |---|---|---|---|
-| `system.cpu.utilization` | Gauge | `1` | Per pod, correlated with that pod's scenario activity |
+| `system.cpu.utilization` | Gauge | `1` | Per service (per pod with `-metrics-instance-id`), driven by recent span volume |
 | `system.memory.usage` | UpDownCounter | `By` | `system.memory.state`. The registry defines this as an updowncounter, not a gauge |
 | `http.server.active_requests` | UpDownCounter | `{request}` | Semconv; rises and falls with in-flight scenarios |
 | `db.client.connection.count` | UpDownCounter | `{connection}` | Semconv, with `db.client.connection.state` = `used`/`idle` |
 | `tracegen.messaging.queue.depth` | Gauge | `{message}` | Per `messaging.destination.name` |
-| `tracegen.cache.operations` | Counter | `{operation}` | With `result` = `hit`/`miss` |
+| `tracegen.cache.operations` | Counter | `{operation}` | **Not implemented** (dropped, see above). Planned with `result` = `hit`/`miss` |
 
 Two design notes worth stating explicitly.
 
-**Cache hit rate is a counter pair, not a ratio gauge.** Ratios do not aggregate: averaging a hit-rate
+**Cache hit rate is a counter pair, not a ratio gauge** (if it is ever added). Ratios do not aggregate: averaging a hit-rate
 gauge across pods gives an answer that is wrong in a way nobody notices. Emit hits and misses and let
 the query divide.
 
@@ -206,7 +207,7 @@ services x routes x methods x statuses    (instance id off)
 pods     x routes x methods x statuses    (instance id on)
 ```
 
-At `-complexity heavy` that is 28 services or 59 pods against the same per-service dimensions, so
+At `-complexity heavy` that is 28 services or 57 to 105 pods against the same per-service dimensions, so
 enabling `service.instance.id` multiplies the RED series count by roughly the average pod-per-service
 count. Against a real deployment where a service commonly has one or two instances, Snowglobe would be an
 outlier by an order of magnitude, across however many grids are running.
@@ -264,8 +265,9 @@ mp := sdkmetric.NewMeterProvider(
 `go.opentelemetry.io/otel/sdk/metric` v1.43.0 already resolves as an indirect dependency; only
 `exporters/otlp/otlpmetric/otlpmetricgrpc` needs adding to `go.mod` as a direct requirement.
 
-Per-pod meter providers mean each export request carries exactly one resource, matching how the trace
-providers already behave.
+As built, meter providers are per **service** by default and per pod only with `-metrics-instance-id`,
+because the resource fixes series identity: a per-pod provider would put `service.instance.id` into every
+series. Each export request still carries exactly one resource.
 
 ---
 
@@ -282,6 +284,10 @@ providers already behave.
 ---
 
 ## Open questions
+
+Questions 1 and 2 were settled in the implementation: metrics are on by default (turn them off with
+`-no-metrics`), and the infrastructure metrics are driven by the same span activity as the traces.
+Question 3 stays open.
 
 1. **Metrics default on, or opt in?** On-by-default matches `-no-logs`, but any deployment pinned by
    digest starts emitting metrics the moment the image is bumped. That should be an intentional roll,
