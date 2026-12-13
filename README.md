@@ -14,23 +14,25 @@ Apache-2.0, no account, no sign-up. The output is plain OTLP, so it works with w
 
 You will run Snowglobe next to a local Jaeger and watch its traces arrive. This takes about two minutes.
 
-**You need:** Docker (Docker Desktop on Windows or macOS, or Docker Engine on Linux). Nothing else: no Go, no account, no key.
+**You need:** Docker (Docker Desktop on Windows or macOS, or Docker Engine on Linux) and a bash shell (a Linux or macOS terminal; on Windows, Git Bash or WSL). Nothing else: no Go, no account, no key.
 
 **1. Start Jaeger**, a trace viewer, in the background:
 
 ```bash
-docker run -d --name jaeger -p 16686:16686 jaegertracing/jaeger:latest
+docker run -d --name jaeger -p 16686:16686 jaegertracing/jaeger:2.23.0
 ```
 
 Docker prints a long container id. Jaeger now listens for OTLP on port 4317 inside its container and serves its web UI on <http://localhost:16686>.
 
+If Docker says the name `jaeger` is already in use, run `docker rm -f jaeger` and try again. If port 16686 is already taken, change `-p 16686:16686` to `-p 16687:16686` and use port 16687 in step 3.
+
 **2. Start Snowglobe** inside Jaeger's network, so `localhost:4317` (Snowglobe's default endpoint) reaches Jaeger:
 
 ```bash
-docker run --rm --network container:jaeger immersivefusion/snowglobe -insecure -no-logs -no-metrics
+docker run --rm --network container:jaeger immersivefusion/snowglobe -insecure -no-logs -no-metrics -health-addr=
 ```
 
-`-insecure` sends plaintext gRPC, which a local Jaeger expects. `-no-logs -no-metrics` sends traces only, because Jaeger stores traces only. You should see a banner like this, and then nothing more (the container image prints only errors after the banner):
+`-insecure` sends plaintext gRPC, which a local Jaeger expects. `-no-logs -no-metrics` sends traces only, because Jaeger stores traces only. `-health-addr=` turns off Snowglobe's health server, which this run does not need. Port 4317 is not published on your machine, so a collector already using 4317 there does not conflict. You should see a banner like this, and then nothing more (the container image prints only errors after the banner):
 
 ```text
 OpenTelemetry Trace Generator 1.1.0 (20 services, 57 pods, 13 scenarios)
@@ -67,7 +69,7 @@ To see the traces in DeepCube, use `-endpoint otlp.deepcube.ai:443` and a DeepCu
 
 ## Other ways to install
 
-- **Release binary.** Each [GitHub release](https://github.com/ImmersiveFusion/snowglobe/releases/latest) has `snowglobe-linux-amd64`, `snowglobe-linux-arm64`, `snowglobe-darwin-arm64` (macOS on Apple silicon) and `snowglobe-windows-amd64.exe`. Download yours, make it executable, and run it with the same flags, for example `./snowglobe-linux-amd64 -insecure` for a Collector on `localhost:4317`.
+- **Release binary.** Each [GitHub release](https://github.com/ImmersiveFusion/snowglobe/releases/latest) has `snowglobe-linux-amd64`, `snowglobe-linux-arm64`, `snowglobe-darwin-arm64` (macOS on Apple silicon) and `snowglobe-windows-amd64.exe`. Download yours, make it executable, and run it with the same flags, for example `./snowglobe-linux-amd64 -insecure` for a Collector on `localhost:4317`. Release binaries currently show `dev` as the version in the banner; only the container image is stamped with the release version.
 - **From source**, with Go 1.25 or later:
 
   ```bash
@@ -77,7 +79,14 @@ To see the traces in DeepCube, use `-endpoint otlp.deepcube.ai:443` and a DeepCu
   This puts `snowglobe` in your Go bin directory (`$(go env GOPATH)/bin` unless `GOBIN` is set).
 - **Container image tags.** `immersivefusion/snowglobe:latest` follows the newest release, and each release also has an exact version tag such as `1.1.0`. Images are multi-arch (`linux/amd64`, `linux/arm64`).
 
-**Upgrading from TraceGen?** Snowglobe was published as `github.com/ImmersiveFusion/if-opentelemetry-tracegen` up to v0.7.7, and as `github.com/ImmersiveFusion/opentelemetry-tracegen` up to v0.8.0. Pinned installs of those versions keep working, but `@latest` on the old paths does not follow new releases. The binary is now named `snowglobe` rather than `tracegen`, and the container image moved from `immersivefusion/tracegen` (archived) to `immersivefusion/snowglobe`.
+**Upgrading from TraceGen?** Pinned installs of the old names keep working, but they no longer receive releases. Switch to the current names:
+
+| Old name | Last release under it | Use instead |
+|---|---|---|
+| `github.com/ImmersiveFusion/if-opentelemetry-tracegen` | v0.7.7 | `github.com/ImmersiveFusion/snowglobe/cmd/snowglobe` |
+| `github.com/ImmersiveFusion/opentelemetry-tracegen` | v0.8.0 | `github.com/ImmersiveFusion/snowglobe/cmd/snowglobe` |
+| `immersivefusion/tracegen` (image, archived) | its existing tags stay pullable | `immersivefusion/snowglobe` |
+| `tracegen` (binary name) | | `snowglobe` |
 
 ## Documentation
 
@@ -111,11 +120,11 @@ DeepCube is Immersive Fusion's 3D observability product. It is one consumer of S
 
 ## Connect
 
-[Email](mailto:info@immersivefusion.com) |
-[LinkedIn](https://www.linkedin.com/company/immersivefusion) |
-[Discord](https://discord.gg/zevywnQp6K) |
-[GitHub](https://github.com/immersivefusion) |
-[Bluesky](https://bsky.app/profile/immersivefusion.bsky.social) |
-[Twitter/X](https://twitter.com/immersivefusion) |
-[YouTube](https://www.youtube.com/@immersivefusion) |
-[Twitch](https://www.twitch.tv/immersivefusion)
+- [Email](mailto:info@immersivefusion.com)
+- [LinkedIn](https://www.linkedin.com/company/immersivefusion)
+- [Discord](https://discord.gg/zevywnQp6K)
+- [GitHub](https://github.com/immersivefusion)
+- [Bluesky](https://bsky.app/profile/immersivefusion.bsky.social)
+- [Twitter/X](https://twitter.com/immersivefusion)
+- [YouTube](https://www.youtube.com/@immersivefusion)
+- [Twitch](https://www.twitch.tv/deepcubelive)

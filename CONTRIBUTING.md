@@ -5,8 +5,27 @@ Thanks for your interest in Snowglobe, a single-binary OpenTelemetry trace gener
 ## Ways to contribute
 
 - **Report a bug** or **request a feature**: open an issue with one of the [issue templates](.github/ISSUE_TEMPLATE).
-- **Add your deployment**: running Snowglobe somewhere? Add it to [`WHERE-SNOWGLOBE-RUNS.md`](WHERE-SNOWGLOBE-RUNS.md) via a pull request, or use the "Add a deployment" issue template and we'll add it for you.
+- **Add your deployment**: running Snowglobe somewhere? See [Add your deployment](#add-your-deployment).
 - **Send a pull request**: see below.
+
+## Add your deployment
+
+[`WHERE-SNOWGLOBE-RUNS.md`](WHERE-SNOWGLOBE-RUNS.md) lists real deployments: a load test, a CI pipeline, a teaching lab, a backend comparison, a homelab. The only requirement is that you actually run it.
+
+Open a pull request that adds a block under "The deployments" in that file, using this template:
+
+```markdown
+### <Your name or org>: <one-line what>
+
+- **Where it runs:** <platform + architecture, e.g. "AWS EKS, x86_64" or "a Raspberry Pi cluster">
+- **What for:** <the use case, what Snowglobe is doing for you>
+- **Flavor:** <container or binary; the image tag you run, e.g. immersivefusion/snowglobe:1.1.0; roughly how many instances and how hard you push it>
+- **Link:** <optional but encouraged: a live URL, a blog post, or a repo>
+```
+
+Keep it factual and specific: name a platform, a use case and a version (or a link). No marketing or logos. A maintainer reviews and merges.
+
+Prefer not to write the pull request yourself? Use the "Add a deployment" [issue template](https://github.com/ImmersiveFusion/snowglobe/issues/new?template=add-a-deployment.md) with the same details and we will add it.
 
 ## Building from source
 
