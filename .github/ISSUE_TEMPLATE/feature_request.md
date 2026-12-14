@@ -1,12 +1,12 @@
 ---
 name: Feature request
-about: Suggest an idea or a new scenario for TraceGen
+about: Suggest an idea or a new scenario for Snowglobe
 title: "[feat] "
 labels: enhancement
 ---
 
 **The problem / use case**
-What are you trying to do that TraceGen can't do today?
+What are you trying to do that Snowglobe can't do today?
 
 **Proposed solution**
 What you'd like to see: a new flag, scenario, span shape, etc.
