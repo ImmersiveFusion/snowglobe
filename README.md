@@ -99,7 +99,7 @@ To see the traces in DeepCube, use `-endpoint otlp.deepcube.ai:443` and a DeepCu
 
 ![A DeepCube scene: glass spheres, one per simulated service such as web-frontend, glowing green in a dark 3D space while traces stream between them](.img/deepcube.gif)
 
-Seven always-on Snowglobe deployments stream live telemetry into DeepCube's 3D player, each tuned to tell one story (a healthy baseline, an AI-native application, an incident, and more); [WHERE-SNOWGLOBE-RUNS.md](WHERE-SNOWGLOBE-RUNS.md) lists them. To watch without installing anything, see the live stream at [twitch.tv/deepcubelive](https://www.twitch.tv/deepcubelive). To walk them in 3D, install [the DeepCube client](https://docs.deepcube.ai/DC/3D/), or open [DeepCube Web](https://docs.deepcube.ai/DC/Web/) in a browser at [portal.deepcube.ai](https://portal.deepcube.ai).
+Seven always-on Snowglobe deployments stream live telemetry into DeepCube's 3D player, each tuned to tell one story (a healthy baseline, an AI-native application, an incident, and more); [WHERE-SNOWGLOBE-RUNS.md](WHERE-SNOWGLOBE-RUNS.md) lists them. To watch without installing anything, see the live stream at [twitch.tv/deepcubelive](https://www.twitch.tv/deepcubelive). To walk them in 3D, install [the DeepCube client](https://docs.deepcube.ai/DC/3D/), or open [DeepCube Web](https://docs.deepcube.ai/DC/Web/) in a browser at [web.deepcube.ai](https://web.deepcube.ai).
 
 ## Related tools
 
