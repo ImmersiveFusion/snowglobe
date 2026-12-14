@@ -162,10 +162,15 @@ jobs:
           echo "ROOT_OP=$root_op" >> "$GITHUB_ENV"
 
       # README step 2 also says that after the banner the container prints
-      # nothing more. Any extra line here is usually an export error.
+      # nothing more. Any extra line here is usually an export error. Lines
+      # before the banner (Docker's own image download messages on a first
+      # run) are not Snowglobe's and the README says so, so count only the
+      # non-empty lines after "Press Ctrl+C to stop.".
       - name: 'README step 2: nothing printed after the banner'
         run: |
-          extra=$(grep -cv -E '^$|^OpenTelemetry Trace Generator |^Endpoint: |^Level [0-9]+: |^Metrics: |^Press Ctrl\+C to stop\.$' "$RUNNER_TEMP/snowglobe.log" || true)
+          grep -qx 'Press Ctrl+C to stop.' "$RUNNER_TEMP/snowglobe.log" \
+            || { echo "::error::README step 2 broke: the banner's last line never appeared"; exit 1; }
+          extra=$(awk 'seen && NF {n++} $0 == "Press Ctrl+C to stop." {seen=1} END {print n+0}' "$RUNNER_TEMP/snowglobe.log")
           if (( extra > 0 )); then
             echo "::error::README step 2 broke: Snowglobe printed $extra line(s) after the banner"
             cat "$RUNNER_TEMP/snowglobe.log"
