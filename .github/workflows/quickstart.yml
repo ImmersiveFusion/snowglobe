@@ -1,0 +1,225 @@
+name: Quick start
+
+# Runs the README quick start on a GitHub runner, exactly as a reader would:
+# start Jaeger, start Snowglobe inside Jaeger's network, check the banner,
+# check that traces reach Jaeger, then stop both. It also captures screenshots
+# of the Jaeger UI as candidates for the README images. Screenshots are
+# uploaded as an artifact only; nothing is committed or pushed.
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: quickstart-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  # Same image as README step 1.
+  JAEGER_IMAGE: jaegertracing/jaeger:2.23.0
+  # README step 2 uses the image without a tag (latest), so this does too:
+  # the point is to test what a reader gets today.
+  SNOWGLOBE_IMAGE: immersivefusion/snowglobe
+  JAEGER_URL: http://localhost:16686
+
+jobs:
+  quickstart:
+    name: README quick start
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: 'README step 1: start Jaeger'
+        run: docker run -d --name jaeger -p 16686:16686 "$JAEGER_IMAGE"
+
+      # README step 1 says the UI is served on port 16686. Wait for it with a
+      # deadline instead of a fixed sleep.
+      - name: 'README step 1: Jaeger UI answers on port 16686'
+        run: |
+          deadline=$((SECONDS + 90))
+          until curl -fsS -o /dev/null "$JAEGER_URL/"; do
+            if (( SECONDS > deadline )); then
+              echo "::error::README step 1 broke: Jaeger UI did not answer on $JAEGER_URL within 90s"
+              docker logs jaeger || true
+              exit 1
+            fi
+            sleep 2
+          done
+          echo "Jaeger UI is up."
+
+      # README step 2 runs Snowglobe in the foreground until Ctrl+C. The job
+      # runs the same command in the background and keeps its output (the
+      # banner goes to stderr) in a log file for the next steps.
+      - name: 'README step 2: start Snowglobe in Jaeger''s network'
+        run: |
+          nohup docker run --rm --network container:jaeger "$SNOWGLOBE_IMAGE" -insecure -no-logs -no-metrics -health-addr= \
+            > "$RUNNER_TEMP/snowglobe.log" 2>&1 &
+          echo "Snowglobe started in the background."
+
+      - name: 'README step 2: banner matches "You should see"'
+        run: |
+          log="$RUNNER_TEMP/snowglobe.log"
+          deadline=$((SECONDS + 120))
+          until grep -q '^Press Ctrl+C to stop\.$' "$log"; do
+            if (( SECONDS > deadline )); then
+              echo "::error::README step 2 broke: no Snowglobe banner within 120s"
+              cat "$log"
+              exit 1
+            fi
+            sleep 2
+          done
+          echo "--- Snowglobe output ---"
+          cat "$log"
+          echo "------------------------"
+          fail=0
+          check() {
+            if ! grep -Eq "$1" "$log"; then
+              echo "::error::README step 2 broke: banner has no line matching: $1"
+              fail=1
+            fi
+          }
+          # The first two banner lines, as in the README sample. Version and
+          # pod count vary, as the README says.
+          check '^OpenTelemetry Trace Generator [^ ]+ \(20 services, [0-9]+ pods, 13 scenarios\)$'
+          check '^Endpoint: localhost:4317  Complexity: normal$'
+          # The rest of the sample.
+          check '^Level 1: whisper \(~2/s\)  \(tick=500ms, burst=1-1\)  Errors: none \(0\)$'
+          check '^Metrics: disabled$'
+          check '^Press Ctrl\+C to stop\.$'
+          # The README says the pod count varies at each start. At the default
+          # complexity the source allows 42 to 79 (cmd/snowglobe/main.go).
+          pods=$(sed -nE 's/^OpenTelemetry Trace Generator [^ ]+ \(20 services, ([0-9]+) pods.*/\1/p' "$log")
+          if [[ -n "$pods" ]] && (( pods < 42 || pods > 79 )); then
+            echo "::error::README step 2 broke: pod count $pods is outside 42 to 79"
+            fail=1
+          fi
+          exit $fail
+
+      - name: 'README step 3: Jaeger lists web-frontend and has its traces'
+        run: |
+          deadline=$((SECONDS + 120))
+          until curl -fsS "$JAEGER_URL/api/services" | jq -e '.data | index("web-frontend")' > /dev/null; do
+            if (( SECONDS > deadline )); then
+              echo "::error::README step 3 broke: web-frontend is not in the Jaeger Service list after 120s"
+              curl -sS "$JAEGER_URL/api/services" || true
+              cat "$RUNNER_TEMP/snowglobe.log"
+              exit 1
+            fi
+            sleep 3
+          done
+          echo "web-frontend is in the Service list."
+
+          traces="$RUNNER_TEMP/traces.json"
+          # The README names PlaceOrder and SearchProducts as examples. Wait
+          # for one of them (both are light-tier scenarios rooted at
+          # web-frontend), so the screenshot shows what the README describes.
+          deadline=$((SECONDS + 120))
+          while :; do
+            curl -fsS "$JAEGER_URL/api/traces?service=web-frontend&limit=50&lookback=1h" > "$traces" || true
+            count=$(jq '.data | length' "$traces" 2>/dev/null || echo 0)
+            pick=$(jq -r '
+              [.data[]
+                | {id: .traceID,
+                   root: ([.spans[] | select((.references // []) | length == 0) | .operationName] | first)}
+                | select(.root == "PlaceOrder" or .root == "SearchProducts")]
+              | first | select(. != null) | "\(.id) \(.root)"' "$traces" 2>/dev/null || true)
+            if (( count > 0 )) && [[ -n "$pick" ]]; then
+              break
+            fi
+            if (( SECONDS > deadline )); then
+              echo "::error::README step 3 broke: Jaeger returned $count trace(s) for web-frontend, none rooted at PlaceOrder or SearchProducts, after 120s"
+              exit 1
+            fi
+            sleep 3
+          done
+          echo "Jaeger returned $count trace(s) for web-frontend."
+          read -r trace_id root_op <<< "$pick"
+          echo "Screenshot trace: $trace_id ($root_op)"
+          echo "TRACE_ID=$trace_id" >> "$GITHUB_ENV"
+          echo "ROOT_OP=$root_op" >> "$GITHUB_ENV"
+
+      # README step 2 also says that after the banner the container prints
+      # nothing more. Any extra line here is usually an export error.
+      - name: 'README step 2: nothing printed after the banner'
+        run: |
+          extra=$(grep -cv -E '^$|^OpenTelemetry Trace Generator |^Endpoint: |^Level [0-9]+: |^Metrics: |^Press Ctrl\+C to stop\.$' "$RUNNER_TEMP/snowglobe.log" || true)
+          if (( extra > 0 )); then
+            echo "::error::README step 2 broke: Snowglobe printed $extra line(s) after the banner"
+            cat "$RUNNER_TEMP/snowglobe.log"
+            exit 1
+          fi
+          echo "No output after the banner."
+
+      - name: Set up Node
+        uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+
+      # README step 3 shows the Jaeger UI. Capture it so stale README images
+      # can be replaced. The library and the browser use the same pinned
+      # Playwright version.
+      - name: Install Playwright
+        working-directory: .github/quickstart
+        run: |
+          npm install --no-save --no-package-lock playwright@1.49.1
+          npx -y playwright@1.49.1 install --with-deps chromium
+
+      - name: 'README step 3: screenshots of the Jaeger UI'
+        working-directory: .github/quickstart
+        env:
+          OUT_DIR: ${{ runner.temp }}/screenshots
+        run: node screenshots.mjs
+
+      - name: Upload screenshots
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: quickstart-screenshots
+          path: ${{ runner.temp }}/screenshots
+          retention-days: 30
+          if-no-files-found: warn
+
+      # README step 4 is "press Ctrl+C". The scripted equivalent sends SIGINT
+      # to the container, which is what Ctrl+C does through docker run.
+      - name: 'README step 4: Ctrl+C stops Snowglobe'
+        run: |
+          id=$(docker ps -q --filter "ancestor=$SNOWGLOBE_IMAGE")
+          if [[ -z "$id" ]]; then
+            echo "::error::README step 4 broke: Snowglobe was not running before Ctrl+C"
+            cat "$RUNNER_TEMP/snowglobe.log"
+            exit 1
+          fi
+          docker kill --signal=SIGINT "$id"
+          deadline=$((SECONDS + 30))
+          while [[ -n "$(docker ps -q --filter "id=$id")" ]]; do
+            if (( SECONDS > deadline )); then
+              echo "::error::README step 4 broke: Snowglobe still running 30s after Ctrl+C (SIGINT)"
+              exit 1
+            fi
+            sleep 1
+          done
+          echo "Snowglobe stopped after SIGINT."
+
+      - name: 'README step 4: remove Jaeger'
+        run: docker rm -f jaeger
+
+      # The README's "Send it to your own backend" example is not run: it
+      # needs a reader's OTLP endpoint on port 443 with TLS (no -insecure) and
+      # a real API key. A local stand-in would need a certificate trusted by
+      # the distroless image, which means changing the command, so it would no
+      # longer test the README as written.
+
+      - name: Clean up
+        if: always()
+        run: |
+          docker ps -aq --filter "ancestor=$SNOWGLOBE_IMAGE" | xargs -r docker rm -f || true
+          docker rm -f jaeger > /dev/null 2>&1 || true
