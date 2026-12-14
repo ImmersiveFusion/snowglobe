@@ -104,13 +104,16 @@ jobs:
           fi
           exit $fail
 
+      # Jaeger 2.21 removed the old internal /api/services and /api/traces
+      # endpoints (they answer 404). The supported query API is /api/v3 on the
+      # same port: GET /api/v3/services returns {"services": [...]}.
       - name: 'README step 3: Jaeger lists web-frontend and has its traces'
         run: |
           deadline=$((SECONDS + 120))
-          until curl -fsS "$JAEGER_URL/api/services" | jq -e '.data | index("web-frontend")' > /dev/null; do
+          until curl -fsS "$JAEGER_URL/api/v3/services" | jq -e '.services | index("web-frontend")' > /dev/null; do
             if (( SECONDS > deadline )); then
               echo "::error::README step 3 broke: web-frontend is not in the Jaeger Service list after 120s"
-              curl -sS "$JAEGER_URL/api/services" || true
+              curl -sS "$JAEGER_URL/api/v3/services" || true
               cat "$RUNNER_TEMP/snowglobe.log"
               exit 1
             fi
@@ -118,29 +121,40 @@ jobs:
           done
           echo "web-frontend is in the Service list."
 
-          traces="$RUNNER_TEMP/traces.json"
           # The README names PlaceOrder and SearchProducts as examples. Wait
           # for one of them (both are light-tier scenarios rooted at
           # web-frontend), so the screenshot shows what the README describes.
+          # /api/v3/traces returns OTLP JSON under "result"; a root span has no
+          # parentSpanId. OTLP JSON ids may be hex or base64, so normalise to
+          # the 32-character hex id the UI's /trace/<id> page expects.
+          traces="$RUNNER_TEMP/traces.json"
           deadline=$((SECONDS + 120))
           while :; do
-            curl -fsS "$JAEGER_URL/api/traces?service=web-frontend&limit=50&lookback=1h" > "$traces" || true
-            count=$(jq '.data | length' "$traces" 2>/dev/null || echo 0)
+            curl -fsS -G "$JAEGER_URL/api/v3/traces" \
+              --data-urlencode "query.serviceName=web-frontend" \
+              --data-urlencode "query.startTimeMin=$(date -u -d '1 hour ago' +%Y-%m-%dT%H:%M:%SZ)" \
+              --data-urlencode "query.startTimeMax=$(date -u -d '1 minute' +%Y-%m-%dT%H:%M:%SZ)" \
+              --data-urlencode "query.searchDepth=50" > "$traces" || true
+            count=$(jq '[.result.resourceSpans[]?.scopeSpans[]?.spans[]? | .traceId] | unique | length' "$traces" 2>/dev/null || echo 0)
             pick=$(jq -r '
-              [.data[]
-                | {id: .traceID,
-                   root: ([.spans[] | select((.references // []) | length == 0) | .operationName] | first)}
-                | select(.root == "PlaceOrder" or .root == "SearchProducts")]
-              | first | select(. != null) | "\(.id) \(.root)"' "$traces" 2>/dev/null || true)
+              [.result.resourceSpans[]?.scopeSpans[]?.spans[]?
+                | select((.parentSpanId // "") == "")
+                | select(.name == "PlaceOrder" or .name == "SearchProducts")]
+              | first | select(. != null) | "\(.traceId) \(.name)"' "$traces" 2>/dev/null || true)
             if (( count > 0 )) && [[ -n "$pick" ]]; then
               break
             fi
             if (( SECONDS > deadline )); then
               echo "::error::README step 3 broke: Jaeger returned $count trace(s) for web-frontend, none rooted at PlaceOrder or SearchProducts, after 120s"
+              head -c 2000 "$traces" || true
               exit 1
             fi
             sleep 3
           done
+          read -r trace_id root_op <<< "$pick"
+          if ! [[ "$trace_id" =~ ^[0-9a-fA-F]{32}$ ]]; then
+            trace_id=$(printf '%s' "$trace_id" | base64 -d | od -An -tx1 | tr -d ' \n')
+          fi
           echo "Jaeger returned $count trace(s) for web-frontend."
           read -r trace_id root_op <<< "$pick"
           echo "Screenshot trace: $trace_id ($root_op)"
