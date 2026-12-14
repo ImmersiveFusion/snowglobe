@@ -32,7 +32,7 @@ If Docker says the name `jaeger` is already in use, run `docker rm -f jaeger` an
 docker run --rm --network container:jaeger immersivefusion/snowglobe -insecure -no-logs -no-metrics -health-addr=
 ```
 
-`-insecure` sends plaintext gRPC, which a local Jaeger expects. `-no-logs -no-metrics` sends traces only, because Jaeger stores traces only. `-health-addr=` turns off Snowglobe's health server, which this run does not need. Port 4317 is not published on your machine, so a collector already using 4317 there does not conflict. You should see a banner like this, and then nothing more (the container image prints only errors after the banner):
+`-insecure` sends plaintext gRPC, which a local Jaeger expects. `-no-logs -no-metrics` sends traces only, because Jaeger stores traces only. `-health-addr=` turns off Snowglobe's health server, which this run does not need. Port 4317 is not published on your machine, so a collector already using 4317 there does not conflict. The first time, Docker prints a few lines while it downloads the image. Then you should see a banner like this, and then nothing more (the container image prints only errors after the banner):
 
 ```text
 OpenTelemetry Trace Generator 1.1.0 (20 services, 57 pods, 13 scenarios)
