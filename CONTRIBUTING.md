@@ -5,12 +5,31 @@ Thanks for your interest in Snowglobe, a single-binary OpenTelemetry trace gener
 ## Ways to contribute
 
 - **Report a bug** or **request a feature**: open an issue with one of the [issue templates](.github/ISSUE_TEMPLATE).
-- **Add your deployment**: running Snowglobe somewhere? Add it to [`WHERE-SNOWGLOBE-RUNS.md`](WHERE-SNOWGLOBE-RUNS.md) via a pull request, or use the "Add a deployment" issue template and we'll add it for you.
+- **Add your deployment**: running Snowglobe somewhere? See [Add your deployment](#add-your-deployment).
 - **Send a pull request**: see below.
+
+## Add your deployment
+
+[`WHERE-SNOWGLOBE-RUNS.md`](WHERE-SNOWGLOBE-RUNS.md) lists real deployments: a load test, a CI pipeline, a teaching lab, a backend comparison, a homelab. The only requirement is that you actually run it.
+
+Open a pull request that adds a block under "The deployments" in that file, using this template:
+
+```markdown
+### <Your name or org>: <one-line what>
+
+- **Where it runs:** <platform + architecture, e.g. "AWS EKS, x86_64" or "a Raspberry Pi cluster">
+- **What for:** <the use case, what Snowglobe is doing for you>
+- **Flavor:** <container or binary; the image tag you run, e.g. immersivefusion/snowglobe:1.1.0; roughly how many instances and how hard you push it>
+- **Link:** <optional but encouraged: a live URL, a blog post, or a repo>
+```
+
+Keep it factual and specific: name a platform, a use case and a version (or a link). No marketing or logos. A maintainer reviews and merges.
+
+Prefer not to write the pull request yourself? Use the "Add a deployment" [issue template](https://github.com/ImmersiveFusion/snowglobe/issues/new?template=add-a-deployment.md) with the same details and we will add it.
 
 ## Building from source
 
-Snowglobe is a single Go module with no runtime dependencies.
+Snowglobe is a single Go module with no runtime dependencies. You need Go 1.25 or later (the version in `go.mod`).
 
 ```bash
 git clone https://github.com/ImmersiveFusion/snowglobe.git
@@ -31,7 +50,7 @@ GOOS=windows GOARCH=amd64 go build -o snowglobe.exe ./cmd/snowglobe
 
 1. Fork the repo and branch from `main`.
 2. Keep changes focused: one logical change per PR.
-3. Run `go build ./...` and `go vet ./...` before pushing.
+3. Before pushing, run what CI runs ([`.github/workflows/ci.yml`](.github/workflows/ci.yml)): `go build ./...`, `go vet ./...` and `go test -race ./...`. CI also checks formatting with `gofumpt`, lints with `golangci-lint` (config in [`.golangci.yml`](.golangci.yml)), and fails on em dashes, en dashes and arrow characters anywhere in the tree.
 4. Use clear, conventional commit messages (`feat:`, `fix:`, `docs:`, …).
 5. **Sign every commit** (see below). One unsigned commit blocks the merge.
 6. Open the PR against `main` and describe what changed and why.
@@ -72,7 +91,7 @@ cross-platform binaries, publishes a GitHub Release, and pushes the multi-arch
 container image to Docker Hub.
 
 **Tag format: use the `v`-prefixed form, e.g. `v0.7.4`.** This is the canonical
-scheme going forward (it matches the Go ecosystem and what GoReleaser expects).
+scheme going forward (it matches the Go module ecosystem).
 
 ```bash
 git tag v0.7.4
@@ -90,6 +109,8 @@ trigger does not retroactively run it. Push a new (higher) version tag instead.
 ## Reporting issues
 
 Use the issue templates. For bugs, include your platform/architecture, the exact `snowglobe` command and flags, and what you expected versus what happened. `-log-level debug` gives more detail.
+
+Found a security problem? Do not open a public issue; report it privately as described in the [security policy](https://github.com/ImmersiveFusion/snowglobe/security/policy).
 
 ## Code of conduct
 
